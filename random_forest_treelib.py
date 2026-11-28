@@ -38,6 +38,8 @@
 """
 
 from collections import Counter   # dictionnaire de comptage (bibliotheque standard)
+import math
+from itertools import combinations
 
 import numpy as np                 # generateur aleatoire (bootstrap, tirage des variables)
 from treelib import Tree           # structure d'arbre : noeuds + liens parent/enfants
@@ -68,6 +70,97 @@ def gini(y):
     return 1.0 - sum((c / n) ** 2 for c in Counter(y).values())
 
 
+def _manquante(v):
+    return v is None or (isinstance(v, float) and math.isnan(v))
+
+
+def _type_colonne(X, j):
+    valeurs = [r[j] for r in X if not _manquante(r[j])]
+    return "numeric" if all(isinstance(v, (int, float, np.number)) and not isinstance(v, bool) for v in valeurs) else "categorical"
+
+
+def _encoder_manquants(X, feature_types, medians=None):
+    """Impute les numériques par médiane et remplace les catégories absentes par un marqueur."""
+    X = [list(row) for row in X]
+    medians = {} if medians is None else dict(medians)
+    for j, kind in enumerate(feature_types):
+        if kind == "numeric":
+            vals = sorted(float(row[j]) for row in X if not _manquante(row[j]))
+            if j not in medians:
+                if not vals:
+                    raise ValueError(f"La colonne numérique {j} est entièrement manquante.")
+                medians[j] = vals[len(vals) // 2]
+            for row in X:
+                row[j] = medians[j] if _manquante(row[j]) else float(row[j])
+        else:
+            for row in X:
+                if _manquante(row[j]):
+                    row[j] = "(manquant)"
+                else:
+                    row[j] = str(row[j])
+    return X, medians
+
+
+def meilleur_split(X, y, indices_features, feature_types=None, strategie="binary",
+                   min_samples_leaf=1):
+    """Cherche la coupure d'impureté minimale sur les colonnes choisies.
+
+    Retourne un dictionnaire décrivant la séparation ou None.
+    """
+    if not X or not y:
+        return None
+    feature_types = feature_types or [_type_colonne(X, j) for j in range(len(X[0]))]
+    n = len(y)
+    base = gini(y)
+    meilleur = None
+    for j in indices_features:
+        groupes = []
+        kind = feature_types[j]
+        if kind == "numeric":
+            valeurs = sorted(set(float(row[j]) for row in X))
+            candidats = [("numeric", v, [i for i, row in enumerate(X) if float(row[j]) <= v],
+                          [i for i, row in enumerate(X) if float(row[j]) > v])
+                         for v in valeurs[:-1]]
+        else:
+            categories = sorted(set(str(row[j]) for row in X))
+            candidats = []
+            if strategie == "multiway":
+                gs = [[i for i, row in enumerate(X) if str(row[j]) == cat] for cat in categories]
+                if len(gs) > 1:
+                    candidats.append(("categorical_multiway", categories, gs))
+            elif len(categories) > 1:
+                if len(categories) <= 12:
+                    partitions = (tuple(c) for size in range(1, len(categories))
+                                  for c in combinations(categories, size)
+                                  if categories[0] in c)
+                else:
+                    partitions = ((cat,) for cat in categories[:-1])
+                for gauche in partitions:
+                    gset = set(gauche)
+                    gi = [i for i, row in enumerate(X) if str(row[j]) in gset]
+                    di = [i for i, row in enumerate(X) if str(row[j]) not in gset]
+                    candidats.append(("categorical_binary", (sorted(gset), sorted(set(categories)-gset)), gi, di))
+        for cand in candidats:
+            typ = cand[0]
+            if typ == "numeric":
+                _, seuil, gi, di = cand
+                index_groups, condition = [gi, di], {"seuil": seuil}
+            elif typ == "categorical_binary":
+                _, groups, gi, di = cand
+                index_groups, condition = [gi, di], {"groupes": groups}
+            else:
+                _, categories, index_groups = cand
+                condition = {"categories": categories}
+            if any(len(group) < min_samples_leaf for group in index_groups):
+                continue
+            score = sum(len(group) / n * gini([y[i] for i in group]) for group in index_groups)
+            gain = base - score
+            if meilleur is None or score < meilleur["score"]:
+                meilleur = {"feature": j, "type_split": typ, "score": score, "gain": gain,
+                            "condition": condition, "groupes_indices": index_groups}
+    return meilleur
+
+
 def gini_pondere(y_gauche, y_droite):
     """
     Impurete d'une coupure = moyenne des Gini des deux enfants,
@@ -80,53 +173,6 @@ def gini_pondere(y_gauche, y_droite):
     """
     n = len(y_gauche) + len(y_droite)
     return (len(y_gauche) / n) * gini(y_gauche) + (len(y_droite) / n) * gini(y_droite)
-
-
-def meilleur_split(X, y, indices_features):
-    """
-    Cherche la meilleure coupure "X[j] <= seuil" parmi les variables
-    d'indices `indices_features` (les k variables tirees au hasard).
-
-    Methode (version rapide, par balayage) :
-      - pour chaque variable j, on TRIE les lignes selon X[.][j] (une seule fois) ;
-      - on deplace ensuite le seuil de gauche a droite en transferant une ligne
-        a la fois du cote droit vers le cote gauche, en mettant a jour les
-        COMPTEURS de classes -> le Gini de chaque coupure se calcule en O(c)
-        au lieu de O(n).
-      - on ne teste un seuil qu'entre deux valeurs DISTINCTES consecutives
-        (le seuil est la plus petite des deux, comme avant : "<= seuil").
-
-    Le resultat est identique a la version naive (memes coupures, memes scores),
-    seule la vitesse change.
-
-    Retourne (j, seuil, score) ; j vaut None si aucune coupure n'est possible
-    (toutes les valeurs identiques -> un des deux cotes serait vide).
-
-    Complexite (n lignes dans le noeud, c classes) :
-      temps O(k * (n log n + n * c))   (tri + balayage)   au lieu de O(k * n^2)
-      espace O(n)
-    """
-    n = len(y)
-    total = Counter(y)                       # effectifs de chaque classe dans le noeud
-    meilleur_j, meilleur_seuil, meilleur_score = None, None, float("inf")
-    for j in indices_features:
-        ordre = sorted(range(n), key=lambda i: X[i][j])   # lignes triees selon la variable j
-        gauche = Counter()                                # effectifs a gauche du seuil
-        droite = Counter(total)                           # effectifs a droite du seuil
-        for pos in range(n - 1):
-            i = ordre[pos]
-            gauche[y[i]] += 1                # la ligne i passe de droite a gauche
-            droite[y[i]] -= 1
-            v, v_suivant = X[i][j], X[ordre[pos + 1]][j]
-            if v == v_suivant:               # meme valeur : pas de seuil possible ici
-                continue
-            n_g, n_d = pos + 1, n - pos - 1
-            g_g = 1.0 - sum((c / n_g) ** 2 for c in gauche.values())
-            g_d = 1.0 - sum((c / n_d) ** 2 for c in droite.values())
-            score = (n_g / n) * g_g + (n_d / n) * g_d
-            if score < meilleur_score:       # strictement inferieur : 1er trouve gagne
-                meilleur_j, meilleur_seuil, meilleur_score = j, v, score
-    return meilleur_j, meilleur_seuil, meilleur_score
 
 
 # =============================================================================
@@ -147,169 +193,128 @@ class ArbreDecision:
         La convention est : valeur != None  <=>  le noeud est une feuille.
     """
 
-    def __init__(self, n_features=None, rng=None, noms_features=None, verbose=False):
-        self.verbose = verbose              # True : explique la construction pas a pas
-        self.n_features = n_features        # k : variables tirees par noeud (None = toutes)
-        # Generateur aleatoire : fourni par la foret (partage) ou cree ici
+    def __init__(self, n_features=None, rng=None, noms_features=None, verbose=False,
+                 feature_types=None, strategie="binary", max_depth=None,
+                 min_samples_split=2, min_samples_leaf=1, features=None):
+        self.verbose, self.n_features = verbose, n_features
         self.rng = rng if rng is not None else np.random.default_rng()
-        self.noms_features = noms_features  # noms des colonnes, pour l'affichage
-        self.arbre = Tree()                 # la structure treelib qui contient les noeuds
-        self._compteur = 0                  # dernier identifiant de noeud attribue
+        self.noms_features = noms_features
+        self.feature_types = feature_types
+        self.strategie = strategie
+        self.max_depth, self.min_samples_split, self.min_samples_leaf = max_depth, min_samples_split, min_samples_leaf
+        self.features = features
+        self.arbre, self._compteur = Tree(), 0
 
-    # ------------------------------------------------------------------ #
-    #  Entrainement                                                       #
-    # ------------------------------------------------------------------ #
     def fit(self, X, y):
-        """
-        Construit l'arbre a partir des donnees (X, y).
+        X, y = [list(row) for row in X], list(y)
+        if not X or len(X) != len(y):
+            raise ValueError("X et y doivent contenir le même nombre de lignes non nul.")
+        self.noms_features = self.noms_features or [f"X{j}" for j in range(len(X[0]))]
+        self.feature_types = self.feature_types or [_type_colonne(X, j) for j in range(len(X[0]))]
+        if self.features is not None:
+            indices = [self.noms_features.index(v) if isinstance(v, str) else int(v) for v in self.features]
+            if not indices:
+                raise ValueError("Sélectionnez au moins une variable.")
+            self.allowed_features = set(indices)
+        else:
+            self.allowed_features = set(range(len(X[0])))
+        X, self.medians = _encoder_manquants(X, self.feature_types)
+        self.arbre, self._compteur = Tree(), 0
+        self._construire(X, y, 0, None, "", gini(y))
+        return self
 
-        Complexite : temps O(k * n^2) si l'arbre est equilibre,
-                     O(k * n^3) dans le pire cas (arbre en "peigne").
-                     espace : O(n) noeuds dans l'arbre final.
-        """
-        # Copie en listes Python (accepte aussi bien des listes que des tableaux numpy)
-        X = [list(x) for x in X]
-        y = list(y)
-        if self.noms_features is None:               # noms par defaut : X0, X1, ...
-            self.noms_features = [f"X{j}" for j in range(len(X[0]))]
-        self.arbre = Tree()                          # on repart d'un arbre vide
-        self._compteur = 0
-        self._construire(X, y, profondeur=0, parent=None, cote="")
-        return self                                  # permet foret.fit(...).predict(...)
-
-    def _nouvel_id(self):
-        """Retourne un nouvel identifiant de noeud unique (1, 2, 3, ...). O(1)."""
-        self._compteur += 1
-        return self._compteur
-
-    def _construire(self, X, y, profondeur, parent, cote):
-        """
-        Construction RECURSIVE (parcours en profondeur, gauche d'abord).
-
-        1. Si le noeud est PUR (Gini = 0 : une seule classe) -> on cree une FEUILLE.
-        2. Sinon on tire k variables au hasard et on cherche la meilleure coupure.
-        3. Si aucune coupure n'existe -> FEUILLE.
-        4. Sinon on cree un NOEUD INTERNE, on separe les lignes et on
-           rappelle _construire() sur chaque moitie.
-
-        Retourne l'identifiant du noeud cree.
-        Espace : la pile d'appels contient au plus h appels ; chacun garde
-        ses listes X, y -> O(n * p) si equilibre, O(n^2 * p) dans le pire cas.
-        """
-        nid = self._nouvel_id()
-        prefixe = f"[{cote}] " if cote else ""         # "[oui] " ou "[non] " pour l'affichage
-        majoritaire = Counter(y).most_common(1)[0][0]  # classe la plus frequente du noeud
-
-        # ---- Criteres d'arret ------------------------------------------------
-        pur = len(set(y)) == 1
-        feature, seuil = None, None
-        marge = "    " * profondeur                     # indentation des messages (mode detaille)
+    def _construire(self, X, y, profondeur, parent, cote, parent_impurity):
+        nid = self._compteur = self._compteur + 1
+        counts = dict(Counter(y)); majoritaire = Counter(y).most_common(1)[0][0]
+        gini_parent = gini(y)
+        marge = "  " * profondeur
         if self.verbose:
-            print(f"{marge}Noeud #{nid} {prefixe}(profondeur {profondeur}) : {len(y)} lignes, "
-                  f"classes {dict(Counter(y))}, Gini = {gini(y):.3f}")
-            if pur:
-                print(f"{marge}  -> noeud PUR : on s'arrete")
-        if not pur:
-            p = len(X[0])
-            k = p if self.n_features is None else min(self.n_features, p)
-            # ETAPE 2 : k indices de variables tires SANS remise, a chaque noeud
-            indices = self.rng.choice(p, size=k, replace=False)
+            print(f"{marge}Noeud #{nid} (profondeur {profondeur}) : {len(y)} exemples, "
+                  f"classes {counts}, Gini = {gini_parent:.4f}")
+        data = {"valeur": majoritaire if len(counts) == 1 else None, "n": len(y), "classes": counts,
+                "gini": gini_parent, "profondeur": profondeur,
+                "majoritaire": majoritaire, "gain": 0.0}
+        pure = len(counts) == 1
+        candidates = sorted(self.allowed_features)
+        k = len(candidates) if self.n_features is None else min(self.n_features, len(candidates))
+        if k < len(candidates):
+            candidates = list(self.rng.choice(candidates, size=k, replace=False))
+        split = None
+        if not pure and len(y) >= self.min_samples_split and (self.max_depth is None or profondeur < self.max_depth):
+            split = meilleur_split(X, y, candidates, self.feature_types, self.strategie,
+                                   self.min_samples_leaf)
+        if split is None or split["gain"] <= 1e-12:
             if self.verbose:
-                print(f"{marge}  ETAPE 2 - {k} variable(s) tiree(s) au hasard parmi {p} :")
-                for j in indices:                       # meilleure coupure de CHAQUE variable tiree
-                    fj, sj, scj = meilleur_split(X, y, [j])
-                    if fj is None:
-                        print(f"{marge}    - {self.noms_features[j]:<24} aucune coupure possible (valeurs identiques)")
-                    else:
-                        print(f"{marge}    - {self.noms_features[j]:<24} meilleure coupure : <= {sj:<10.4g} Gini pondere = {scj:.4f}")
-            # ETAPE 3 : meilleure coupure parmi ces k variables
-            feature, seuil, score = meilleur_split(X, y, indices)
-            if self.verbose and feature is not None:
-                print(f"{marge}  ETAPE 3 - coupure retenue (Gini pondere minimal = {score:.4f}) : "
-                      f"{self.noms_features[feature]} <= {seuil:.4g}")
-            elif self.verbose:
-                print(f"{marge}  ETAPE 3 - aucune coupure possible parmi ces variables -> feuille")
-
-        # ---- Cas 1 : FEUILLE ---------------------------------------------------
-        if feature is None:
-            if self.verbose:
-                print(f"{marge}  => FEUILLE : classe predite = {majoritaire}")
-            self.arbre.create_node(
-                tag=f"{prefixe}=> {majoritaire}  {dict(Counter(y))}",  # ex. "[oui] => Non  {'Non': 2}"
-                identifier=nid, parent=parent,
-                data={"valeur": majoritaire, "n": len(y), "classes": dict(Counter(y)), "gini": gini(y)},
-            )
+                raison = "classe pure" if pure else "aucune separation utile trouvee"
+                print(f"{marge}  -> Feuille : classe predite = {majoritaire} ({raison})")
+            data["valeur"] = majoritaire
+            tag = f"{cote}=> {majoritaire} {counts}"
+            self.arbre.create_node(tag=tag, identifier=nid, parent=parent, data=data)
             return nid
-
-        # ---- Cas 2 : NOEUD INTERNE ---------------------------------------------
-        data = {"feature": feature, "seuil": seuil, "valeur": None,
-                "n": len(y), "classes": dict(Counter(y)), "gini": gini(y)}
-        self.arbre.create_node(
-            tag=f"{prefixe}{self.noms_features[feature]} <= {seuil} ?",
-            identifier=nid, parent=parent, data=data,
-        )
-        # Separation des lignes selon la coupure trouvee
-        idx_g = [i for i in range(len(X)) if X[i][feature] <= seuil]
-        idx_d = [i for i in range(len(X)) if X[i][feature] > seuil]
+        data.update({"feature": split["feature"], "type_split": split["type_split"],
+                     "condition": split["condition"], "gain": split["gain"], "score": split["score"], "enfants": {}})
+        if "seuil" in split["condition"]: data["seuil"] = split["condition"]["seuil"]
         if self.verbose:
-            print(f"{marge}  => NOEUD INTERNE : {len(idx_g)} lignes a gauche [oui], "
-                  f"{len(idx_d)} lignes a droite [non]")
-        # Appels recursifs ; on memorise l'identifiant de chaque enfant dans data
-        # pour pouvoir redescendre l'arbre lors de la prediction.
-        data["gauche"] = self._construire([X[i] for i in idx_g], [y[i] for i in idx_g],
-                                          profondeur + 1, nid, "oui")
-        data["droite"] = self._construire([X[i] for i in idx_d], [y[i] for i in idx_d],
-                                          profondeur + 1, nid, "non")
+            nom = self.noms_features[split["feature"]]
+            print(f"{marge}  -> Variable choisie : {nom}")
+            if split["type_split"] == "numeric":
+                print(f"{marge}     Separation numerique : {nom} <= {split['condition']['seuil']:.4g}")
+            elif split["type_split"] == "categorical_binary":
+                groupes = split["condition"]["groupes"]
+                print(f"{marge}     Binary Split : {{{', '.join(groupes[0])}}} | {{{', '.join(groupes[1])}}}")
+            else:
+                cats = split["condition"]["categories"]
+                print(f"{marge}     Multiway Split : une branche pour chaque categorie ({', '.join(cats)})")
+            print(f"{marge}     Gini avant = {gini_parent:.4f} ; Gini apres = {split['score']:.4f} ; "
+                  f"gain = {split['gain']:.4f}")
+        tag = f"{cote}{self.noms_features[split['feature']]} ({split['type_split']})"
+        self.arbre.create_node(tag=tag, identifier=nid, parent=parent, data=data)
+        for group_no, idxs in enumerate(split["groupes_indices"]):
+            if split["type_split"] == "categorical_multiway":
+                label = str(split["condition"]["categories"][group_no])
+            elif split["type_split"] == "categorical_binary":
+                label = "{ " + ", ".join(split["condition"]["groupes"][group_no]) + " }"
+            else:
+                label = "oui (<= seuil)" if group_no == 0 else "non (> seuil)"
+            if self.verbose:
+                print(f"{marge}     Branche {label} : {len(idxs)} exemples")
+            child = self._construire([X[i] for i in idxs], [y[i] for i in idxs], profondeur+1, nid, f"[{label}] ", split["score"])
+            data["enfants"][label] = child
+        if len(data["enfants"]) == 2:
+            data["gauche"], data["droite"] = list(data["enfants"].values())
         return nid
 
-    # ------------------------------------------------------------------ #
-    #  Prediction                                                         #
-    # ------------------------------------------------------------------ #
+    def _suivant(self, d, x):
+        j, valeur = d["feature"], x[d["feature"]]
+        if _manquante(valeur): valeur = self.medians.get(j, "(manquant)")
+        if d["type_split"] == "numeric":
+            return d["gauche"] if float(valeur) <= d["seuil"] else d["droite"]
+        valeur = str(valeur)
+        if d["type_split"] == "categorical_binary":
+            return d["gauche"] if valeur in d["condition"]["groupes"][0] else d["droite"]
+        if valeur in d["enfants"]:
+            return d["enfants"][valeur]
+        return next((child for child in d["enfants"].values()
+                     if self.arbre.get_node(child).data["majoritaire"] == d["majoritaire"]),
+                    next(iter(d["enfants"].values())))
+
     def predict(self, X):
-        """Predit la classe de chaque ligne de X. Temps O(m * h) pour m lignes."""
         return [self._predire_un(x) for x in X]
 
     def _predire_un(self, x):
-        """
-        Descend l'arbre de la racine jusqu'a une feuille :
-        a chaque noeud interne, on va a gauche si x[feature] <= seuil, sinon a droite.
-
-        get_node() est une recherche dans un dictionnaire -> O(1) en moyenne,
-        donc temps total O(h). Espace O(1).
-        """
-        noeud = self.arbre.get_node(self.arbre.root)
-        while noeud.data["valeur"] is None:          # tant qu'on n'est pas sur une feuille
-            d = noeud.data
-            suivant = d["gauche"] if x[d["feature"]] <= d["seuil"] else d["droite"]
-            noeud = self.arbre.get_node(suivant)
-        return noeud.data["valeur"]
+        node = self.arbre.get_node(self.arbre.root)
+        while node.data["valeur"] is None: node = self.arbre.get_node(self._suivant(node.data, x))
+        return node.data["valeur"]
 
     def chemin(self, x):
-        """
-        Comme _predire_un, mais retourne aussi la liste des tests effectues :
-        (classe_predite, ["Age = 28 <= 25 ? -> non", ...]). Sert a expliquer une prediction.
-        """
-        etapes = []
-        noeud = self.arbre.get_node(self.arbre.root)
-        while noeud.data["valeur"] is None:
-            d = noeud.data
-            valeur = x[d["feature"]]
-            va_a_gauche = valeur <= d["seuil"]
-            etapes.append(f"{self.noms_features[d['feature']]} = {valeur:.4g} <= {d['seuil']:.4g} ?"
-                          f"  -> {'oui' if va_a_gauche else 'non'}")
-            noeud = self.arbre.get_node(d["gauche"] if va_a_gauche else d["droite"])
-        return noeud.data["valeur"], etapes
+        etapes=[]; node=self.arbre.get_node(self.arbre.root)
+        while node.data["valeur"] is None:
+            d=node.data; nxt=self._suivant(d,x)
+            etapes.append(f"{self.noms_features[d['feature']]} ({d['type_split']}) -> {self.arbre.get_node(nxt).tag}")
+            node=self.arbre.get_node(nxt)
+        return node.data["valeur"], etapes
 
-    # ------------------------------------------------------------------ #
-    #  Affichage                                                         #
-    # ------------------------------------------------------------------ #
     def afficher(self):
-        """
-        Affiche l'arbre dans le terminal grace a treelib.
-        sorting=False : garde l'ordre de creation des enfants ([oui] puis [non]) ;
-        par defaut treelib trie les enfants par ordre alphabetique de leur tag,
-        ce qui affichait [non] avant [oui].
-        """
         self.arbre.show(sorting=False)
 
 
@@ -326,12 +331,17 @@ class RandomForest:
     et leurs erreurs se compensent lors du vote.
     """
 
-    def __init__(self, n_arbres=10, n_features=None, seed=None, verbose=False):
+    def __init__(self, n_arbres=10, n_features=None, seed=None, verbose=False, feature_types=None,
+                 strategie="binary", max_depth=None, min_samples_split=2,
+                 min_samples_leaf=1, features=None):
         self.verbose = verbose          # True : affiche la construction de chaque arbre
         self.n_arbres = n_arbres        # B : nombre d'arbres
         self.n_features = n_features    # k (None -> racine de p, calcule dans fit)
         self.seed = seed                # graine : resultats reproductibles
         self.arbres = []                # liste des ArbreDecision entraines
+        self.feature_types, self.strategie = feature_types, strategie
+        self.max_depth, self.min_samples_split, self.min_samples_leaf = max_depth, min_samples_split, min_samples_leaf
+        self.features = features
 
     def fit(self, X, y, noms_features=None):
         """
@@ -345,6 +355,8 @@ class RandomForest:
         # UN SEUL generateur pour toute la foret, partage par tous les arbres
         rng = np.random.default_rng(self.seed)
         n, p = len(X), len(X[0])
+        if self.feature_types is None:
+            self.feature_types = [_type_colonne(X, j) for j in range(p)]
         # Nombre de variables tirees par noeud : racine de p par defaut (classification)
         k = self.n_features or max(1, int(np.sqrt(p)))
         self.arbres = []
@@ -364,7 +376,10 @@ class RandomForest:
                     print(f"  lignes tirees (numero de ligne, 1er = 0) : {[int(i) for i in idx]}")
                     print(f"  lignes jamais tirees                     : {absentes}")
                 print()
-            arbre = ArbreDecision(k, rng, noms_features, verbose=self.verbose)
+            arbre = ArbreDecision(k, rng, noms_features, verbose=self.verbose, feature_types=self.feature_types,
+                                  strategie=self.strategie, max_depth=self.max_depth,
+                                  min_samples_split=self.min_samples_split, min_samples_leaf=self.min_samples_leaf,
+                                  features=self.features)
             arbre.fit([X[i] for i in idx], [y[i] for i in idx])
             if self.verbose:
                 print(f"\nArbre {b + 1} obtenu :")

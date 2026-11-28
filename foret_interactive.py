@@ -1,155 +1,139 @@
-"""
-===============================================================================
- Random Forest interactif - prediction du DIABETE
-===============================================================================
-
- Base utilisee (dossier data/) : 768 patientes, 8 mesures medicales chacune
-   Grossesses, Glucose, Pression, EpaisseurPeau, Insuline, IMC, Heredite, Age
-   Label : 1 = diabetique, 0 = non diabetique  (details dans donnees.py)
-
- Le programme demande :
-   1. le NOMBRE D'ARBRES      (choisi par l'utilisateur)
-
- Puis il :
-   - construit la foret en AFFICHANT chaque arbre pas a pas
-     (bootstrap, variables tirees, Gini de chaque coupure, arbre final) ;
-   - DESSINE les arbres dans une page web (foret_resultat.html, ouverte
-     automatiquement dans le navigateur) ;
-   - demande les mesures d'une NOUVELLE patiente (saisies au clavier) et PREDIT
-     son cas : chemin suivi dans chaque arbre + vote final ; on peut recommencer.
-
- Execution : python foret_interactive.py
-===============================================================================
-"""
+"""Lance la foret, explique les votes et ouvre sa visualisation interactive."""
 
 from collections import Counter
 
-from donnees import CLASSES, DESCRIPTIONS, DOSSIER, FICHIER_TEST, FICHIER_TRAIN, charger_csv
+from donnees import (
+    CLASSES,
+    CLASSES_CATEGORIEL,
+    DESCRIPTIONS,
+    DOSSIER,
+    FICHIER_CATEGORIEL_TEST,
+    FICHIER_CATEGORIEL_TRAIN,
+    FICHIER_TEST,
+    FICHIER_TRAIN,
+    charger_csv,
+)
 from random_forest_treelib import RandomForest
 from visualisation import generer_html
 
-FICHIER_HTML = DOSSIER.parent / "foret_resultat.html"   # page de visualisation
+FICHIER_HTML = DOSSIER.parent / "foret_resultat.html"
+FICHIER_HTML_CATEGORIEL = DOSSIER.parent / "foret_resultat_categoriel.html"
 
 
-# =============================================================================
-# Saisies avec controle (on redemande tant que la reponse n'est pas valide)
-# =============================================================================
-
-def demander_entier(question, minimum, maximum=None, defaut=None):
-    """Demande un entier ; Entree seule -> valeur par defaut (si fournie)."""
+def demander_entier(question, minimum):
+    """Redemande jusqu'a recevoir un entier valide."""
     while True:
-        texte = input(question).strip()
-        if texte == "" and defaut is not None:
-            return defaut
         try:
-            valeur = int(texte)
-            if valeur >= minimum and (maximum is None or valeur <= maximum):
+            valeur = int(input(question).strip())
+            if valeur >= minimum:
                 return valeur
         except ValueError:
             pass
-        borne = f"entre {minimum} et {maximum}" if maximum is not None else f">= {minimum}"
-        print(f"  Reponse invalide : tapez un nombre entier {borne}.")
-
-
-def demander_nombre(question):
-    """Demande un nombre (entier ou decimal, virgule acceptee)."""
-    while True:
-        try:
-            return float(input(question).strip().replace(",", "."))
-        except ValueError:
-            print("  Reponse invalide : tapez un nombre (ex. 28 ou 33.6).")
+        print(f"Entrez un entier superieur ou egal a {minimum}.")
 
 
 def demander_oui_non(question):
     while True:
-        r = input(question + " (o/n) : ").strip().lower()
-        if r in ("o", "oui", "y", "yes"):
+        reponse = input(question + " (o/n) : ").strip().lower()
+        if reponse in ("o", "oui", "y", "yes"):
             return True
-        if r in ("n", "non", "no"):
+        if reponse in ("n", "non", "no"):
             return False
 
 
-def saisir_patiente(noms, X):
-    """Demande les 8 valeurs d'une nouvelle patiente."""
-    print("\nEntrez les mesures de la nouvelle patiente :")
-    x = []
+def saisir_observation(noms, X):
+    """Demande les valeurs d'une observation numerique ou categorielle."""
+    print("\nEntrez les valeurs de la nouvelle observation :")
+    observation = []
     for j, nom in enumerate(noms):
-        mini, maxi = min(l[j] for l in X), max(l[j] for l in X)
-        x.append(demander_nombre(f"  {nom} - {DESCRIPTIONS[nom]}\n    (base : de {mini:g} a {maxi:g}) : "))
-    return x
+        presentes = [ligne[j] for ligne in X if ligne[j] is not None]
+        if presentes and all(isinstance(v, (int, float)) for v in presentes):
+            info = f"valeurs numeriques vues : {min(presentes):g} a {max(presentes):g}"
+        else:
+            categories = ", ".join(sorted({str(v) for v in presentes})[:12])
+            info = f"categories vues : {categories}"
+        texte = input(f"  {nom} ({DESCRIPTIONS.get(nom, nom)}) - {info}; Entree = manquant : ").strip()
+        observation.append(texte if texte else None)
+    return observation
 
 
-# =============================================================================
-# Prediction d'une patiente, avec explication
-# =============================================================================
-
-def predire_et_expliquer(foret, x):
-    """Fait passer x dans chaque arbre, affiche les chemins puis le vote."""
-    print("\n" + "=" * 78)
-    print(" PREDICTION : chemin suivi dans chaque arbre")
-    print("=" * 78)
+def predire_et_expliquer(foret, observation, noms_classes):
+    """Affiche le chemin et le vote de chaque arbre."""
+    print("\n" + "=" * 72)
+    print("PREDICTION : chemin suivi dans chaque arbre")
+    print("=" * 72)
     votes = []
     for i, arbre in enumerate(foret.arbres, start=1):
-        classe, etapes = arbre.chemin(x)
+        classe, etapes = arbre.chemin(observation)
         votes.append(classe)
         print(f"Arbre {i} :")
-        for e in etapes:
-            print(f"    {e}")
-        print(f"    => vote : {classe}   ({CLASSES[classe]})")
+        for etape in etapes:
+            print(f"  {etape}")
+        print(f"  Vote : {noms_classes.get(classe, classe)}")
+
     compte = Counter(votes)
     gagnant = compte.most_common(1)[0][0]
-    print("\nETAPE 5 - Vote majoritaire :")
-    for classe, nb in compte.most_common():
-        print(f"    {CLASSES[classe]} : {nb} arbre(s) sur {len(votes)}  ({100 * nb / len(votes):.0f} %)")
-    print(f"\n>>> PREDICTION FINALE : {CLASSES[gagnant]}")
+    print("\nVote final :")
+    for classe, nombre in compte.most_common():
+        print(f"  {noms_classes.get(classe, classe)} : {nombre}/{len(votes)} arbres")
+    print(f"Prediction : {noms_classes.get(gagnant, gagnant)}")
     return gagnant, votes
 
 
-def predire_et_visualiser(foret, noms, x, vraie_classe=None):
-    """Predit x (explication dans le terminal) puis ecrit et ouvre la page web."""
-    gagnant, votes = predire_et_expliquer(foret, x)
-    prediction = {"x": x, "votes": votes, "final": gagnant}
-    if vraie_classe is not None:
-        verdict = "CORRECTE" if gagnant == vraie_classe else "FAUSSE"
-        print(f"Vraie classe (connue dans la base) : {CLASSES[vraie_classe]}  -> prediction {verdict}")
-        prediction["vraie_classe"] = vraie_classe
-    chemin = generer_html(foret, noms, prediction, fichier=FICHIER_HTML,
-                          titre="Random Forest - prediction du diabete", noms_classes=CLASSES)
-    print(f"\nVisualisation des arbres enregistree et ouverte dans le navigateur :\n  {chemin}")
+def predire_et_visualiser(foret, noms, observation, noms_classes, fichier_html):
+    gagnant, votes = predire_et_expliquer(foret, observation, noms_classes)
+    prediction = {"x": observation, "votes": votes, "final": gagnant}
+    chemin = generer_html(
+        foret,
+        noms,
+        prediction,
+        fichier=fichier_html,
+        titre="Foret aleatoire - classification",
+        noms_classes=noms_classes,
+    )
+    print(f"\nVisualisation ouverte dans le navigateur :\n  {chemin}")
 
-
-# =============================================================================
-# Programme principal
-# =============================================================================
 
 def main():
-    print("=== Random Forest interactif - prediction du diabete ===\n")
-    X, y, _, noms = charger_csv(FICHIER_TRAIN)
-    X_test, y_test, ids_test, _ = charger_csv(FICHIER_TEST)
-    print(f"Entrainement : {len(X)} patientes, classes {dict(Counter(y))}")
-    print(f"Test         : {len(X_test)} patientes, classes {dict(Counter(y_test))}")
-    print("Label 1 = diabetique, 0 = non diabetique.")
-    print("\nVariables utilisees :")
-    for nom in noms:
-        print(f"  {nom:<14} {DESCRIPTIONS[nom]}")
+    print("=== Foret aleatoire interactive ===")
+    print("Jeu de donnees : 1 = diabete, 2 = demonstration categorielle")
+    demo_categorielle = input("Votre choix [1] : ").strip() == "2"
 
-    n_arbres = demander_entier("\nNombre d'arbres de la foret : ", 1)
-    print(f"\nConstruction de {n_arbres} arbre(s), k = {max(1, int(len(noms) ** 0.5))} variable(s) tiree(s) par noeud.")
-    print("Chaque arbre grandit tout seul : il s'arrete quand ses groupes sont purs (Gini = 0).")
-    foret = RandomForest(n_arbres=n_arbres, verbose=True)
+    if demo_categorielle:
+        fichier_train = FICHIER_CATEGORIEL_TRAIN
+        fichier_test = FICHIER_CATEGORIEL_TEST
+        noms_classes = CLASSES_CATEGORIEL
+        fichier_html = FICHIER_HTML_CATEGORIEL
+    else:
+        fichier_train = FICHIER_TRAIN
+        fichier_test = FICHIER_TEST
+        noms_classes = CLASSES
+        fichier_html = FICHIER_HTML
+
+    X, y, _, noms = charger_csv(fichier_train)
+    X_test, _, _, _ = charger_csv(fichier_test)
+    print(f"Donnees : {len(X)} exemples d'entrainement, {len(X_test)} exemples de test.")
+    print("Classe 0 = non diabetique ; classe 1 = diabetique.")
+    print("Variables disponibles : " + ", ".join(noms))
+
+    n_arbres = demander_entier("Nombre d'arbres : ", 1)
+    print("Strategie categorique : 1 = Binary Split, 2 = Multiway Split")
+    strategie = "multiway" if input("Votre choix [1] : ").strip() == "2" else "binary"
+    nombre_features = max(1, int(len(noms) ** 0.5))
+    print(f"Construction avec Gini, {nombre_features} variable(s) tiree(s) au hasard par noeud.")
+    print("Les arbres grandissent sans limite de profondeur jusqu'a ce qu'aucune separation utile ne reste.")
+
+    foret = RandomForest(n_arbres=n_arbres, verbose=True, strategie=strategie)
     foret.fit(X, y, noms_features=noms)
-    print("\n" + "=" * 78)
-    print(f" Foret terminee : {n_arbres} arbre(s) construit(s)")
-    print("=" * 78)
+    print(f"\nForet terminee : {n_arbres} arbre(s).")
 
-    # ----- Prediction d'une NOUVELLE patiente saisie par l'utilisateur ---------------
-    print("\nSaisissez maintenant les mesures d'une NOUVELLE patiente pour predire son cas.")
     while True:
-        predire_et_visualiser(foret, noms, saisir_patiente(noms, X))
-        if not demander_oui_non("\nPredire une autre nouvelle patiente ?"):
+        observation = saisir_observation(noms, X)
+        predire_et_visualiser(foret, noms, observation, noms_classes, fichier_html)
+        if not demander_oui_non("Classer une autre observation ?"):
             break
 
-    print("\nFin du programme.")
+    print("Fin du programme.")
 
 
 if __name__ == "__main__":

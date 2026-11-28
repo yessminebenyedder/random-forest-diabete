@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="fr"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Random Forest - visualisation</title>
+<style>
+  :root { color-scheme: light; }
+  body { margin:0; padding:24px 16px 60px; background:#f6f5f1; color:#1c1c1c;
+         font-family:"Segoe UI",Arial,sans-serif; }
+  main { max-width:1200px; margin:0 auto; }
+  h1 { font-size:26px; margin:0 0 6px; }
+  h2 { font-size:18px; margin:0; }
+  .sous { color:#555; margin:0 0 14px; }
+  .legende { display:flex; flex-wrap:wrap; gap:16px; align-items:center; margin:0 0 14px; font-size:14px; }
+  .puce i { display:inline-block; width:14px; height:14px; border-radius:4px; margin-right:6px; vertical-align:-2px; }
+  .outils { position:sticky; top:0; z-index:5; display:flex; flex-wrap:wrap; gap:8px; align-items:center;
+            background:#f6f5f1; padding:8px 0 12px; margin:0 0 6px; }
+  button { font:inherit; font-size:14px; border:1px solid #c9c7be; border-radius:8px; padding:6px 12px;
+           background:#fff; color:#1c1c1c; cursor:pointer; }
+  button:hover { border-color:#2a6fbb; color:#2a6fbb; }
+  .petit-bouton { font-size:13px; padding:4px 10px; }
+  .carte { background:#fff; border:1px solid #dcdad2; border-radius:12px; padding:16px 20px; margin:0 0 18px; }
+  .entete { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:8px; margin:0 0 10px; }
+  .actions { display:flex; gap:6px; }
+  .defile { overflow-x:auto; }
+  .noeud rect { transition:fill-opacity .1s; }
+  .ouvrable { cursor:pointer; }
+  .ouvrable:hover rect { stroke-width:2.4; }
+  .deux { display:grid; grid-template-columns:minmax(220px,1fr) 2fr; gap:28px; }
+  @media (max-width:700px) { .deux { grid-template-columns:1fr; } }
+  .petit { color:#555; font-size:13px; margin:0 0 6px; }
+  table { border-collapse:collapse; font-size:14px; }
+  td { padding:3px 14px 3px 0; border-bottom:1px solid #eee; }
+  td:last-child { font-variant-numeric:tabular-nums; font-weight:600; }
+  .votes { display:flex; flex-wrap:wrap; gap:8px; margin-bottom:12px; }
+  .vote { border:2px solid; border-radius:8px; padding:3px 10px; font-size:14px; background:#fff; }
+  .barre { display:flex; height:30px; border-radius:6px; overflow:hidden; color:#fff; font-size:13px; font-weight:600; }
+  .barre div { display:flex; align-items:center; justify-content:center; white-space:nowrap; }
+  .final { font-size:20px; font-weight:700; margin:14px 0 4px; }
+</style></head><body><main>
+<h1>Random Forest - visualisation</h1>
+<p class="sous">3 arbre(s) &middot; chaque noeud gris pose une question (&laquo; oui &raquo; = branche de gauche)
+ &middot; chaque noeud color&eacute; est une feuille (classe pr&eacute;dite) &middot; cliquez sur (+) ou (&minus;) pour d&eacute;velopper ou r&eacute;duire une branche.</p>
+<div class="legende"><span class="puce"><i style="background:#2a6fbb"></i>0 : non diabetique</span><span class="puce"><i style="background:#e07b00"></i>1 : diabetique</span><span>Trait &eacute;pais noir = chemin de la donn&eacute;e pr&eacute;dite</span></div>
+
+<section class="carte">
+  <h2>Prediction d'une nouvelle donnee</h2>
+  <div class="deux" style="margin-top:12px">
+    <div><p class="petit">Variables testees dans les arbres :</p>
+      <table><tr><td>AntecedentsFamiliaux</td><td>oui</td></tr><tr><td>NiveauGlucose</td><td>eleve</td></tr><tr><td>CategorieIMC</td><td>eleve</td></tr></table></div>
+    <div><p class="petit">Vote des 3 arbre(s) :</p>
+      <div class="votes"><span class="vote" style="border-color:#e07b00">Arbre 1 &rarr; <b>1</b></span><span class="vote" style="border-color:#e07b00">Arbre 2 &rarr; <b>1</b></span><span class="vote" style="border-color:#e07b00">Arbre 3 &rarr; <b>1</b></span></div>
+      <div class="barre"><div style="width:100.0%;background:#e07b00">1 : 3</div></div>
+      <p class="final">Prediction finale : <span style="color:#e07b00">1</span></p>
+      </div>
+  </div>
+</section>
+<div class="outils"><button id="devTous">Tout d&eacute;velopper</button><button id="redTous">Tout r&eacute;duire</button><button id="chemTous">Chemin pr&eacute;dit (tous)</button></div>
+<section class="carte"><div class="entete"><h2>Arbre 1 &mdash; vote : <b style="color:#e07b00">1</b></h2><div class="actions"><button class="petit-bouton" id="dev0">Tout d&eacute;velopper</button><button class="petit-bouton" id="red0">Tout r&eacute;duire</button><button class="petit-bouton" id="chem0">Chemin pr&eacute;dit</button></div></div><div class="defile" id="zone0"><div class="svg"></div></div></section>
+<section class="carte"><div class="entete"><h2>Arbre 2 &mdash; vote : <b style="color:#e07b00">1</b></h2><div class="actions"><button class="petit-bouton" id="dev1">Tout d&eacute;velopper</button><button class="petit-bouton" id="red1">Tout r&eacute;duire</button><button class="petit-bouton" id="chem1">Chemin pr&eacute;dit</button></div></div><div class="defile" id="zone1"><div class="svg"></div></div></section>
+<section class="carte"><div class="entete"><h2>Arbre 3 &mdash; vote : <b style="color:#e07b00">1</b></h2><div class="actions"><button class="petit-bouton" id="dev2">Tout d&eacute;velopper</button><button class="petit-bouton" id="red2">Tout r&eacute;duire</button><button class="petit-bouton" id="chem2">Chemin pr&eacute;dit</button></div></div><div class="defile" id="zone2"><div class="svg"></div></div></section>
+
+</main>
+<script>
+const FOREST = [{"id": "1", "a": "AntecedentsFamiliaux (Multiway Split) ?", "b": "n=18  Gini=0.49", "leaf": false, "cls": "", "tip": "AntecedentsFamiliaux (Multiway Split) ?\nn = 18\nGini = 0.4938\nrepartition : 0: 8, 1: 10", "w": 273, "path": true, "k": [["non", {"id": "2", "a": "=> 0", "b": "0: 5  1: 3", "leaf": true, "cls": "0", "tip": "Feuille : classe 0\nn = 8\nrepartition : 0: 5, 1: 3", "w": 75, "path": false, "k": []}], ["oui", {"id": "3", "a": "NiveauGlucose (Multiway Split) ?", "b": "n=10  Gini=0.42", "leaf": false, "cls": "", "tip": "NiveauGlucose (Multiway Split) ?\nn = 10\nGini = 0.4200\nrepartition : 0: 3, 1: 7", "w": 227, "path": true, "k": [["eleve", {"id": "4", "a": "=> 1", "b": "1: 3", "leaf": true, "cls": "1", "tip": "Feuille : classe 1\nn = 3\nrepartition : 1: 3", "w": 64, "path": true, "k": []}], ["moyen", {"id": "5", "a": "=> 1", "b": "0: 3  1: 4", "leaf": true, "cls": "1", "tip": "Feuille : classe 1\nn = 7\nrepartition : 0: 3, 1: 4", "w": 75, "path": false, "k": []}]]}]]}, {"id": "1", "a": "NiveauGlucose (Multiway Split) ?", "b": "n=18  Gini=0.49", "leaf": false, "cls": "", "tip": "NiveauGlucose (Multiway Split) ?\nn = 18\nGini = 0.4938\nrepartition : 0: 8, 1: 10", "w": 227, "path": true, "k": [["eleve", {"id": "2", "a": "=> 1", "b": "1: 3", "leaf": true, "cls": "1", "tip": "Feuille : classe 1\nn = 3\nrepartition : 1: 3", "w": 64, "path": true, "k": []}], ["faible", {"id": "3", "a": "=> 0", "b": "0: 4", "leaf": true, "cls": "0", "tip": "Feuille : classe 0\nn = 4\nrepartition : 0: 4", "w": 64, "path": false, "k": []}], ["moyen", {"id": "4", "a": "=> 1", "b": "0: 4  1: 7", "leaf": true, "cls": "1", "tip": "Feuille : classe 1\nn = 11\nrepartition : 0: 4, 1: 7", "w": 75, "path": false, "k": []}]]}, {"id": "1", "a": "CategorieIMC (Multiway Split) ?", "b": "n=18  Gini=0.49", "leaf": false, "cls": "", "tip": "CategorieIMC (Multiway Split) ?\nn = 18\nGini = 0.4938\nrepartition : 0: 8, 1: 10", "w": 220, "path": true, "k": [["eleve", {"id": "2", "a": "=> 1", "b": "1: 6", "leaf": true, "cls": "1", "tip": "Feuille : classe 1\nn = 6\nrepartition : 1: 6", "w": 64, "path": true, "k": []}], ["normal", {"id": "3", "a": "=> 0", "b": "0: 5", "leaf": true, "cls": "0", "tip": "Feuille : classe 0\nn = 5\nrepartition : 0: 5", "w": 64, "path": false, "k": []}], ["surpoids", {"id": "4", "a": "=> 1", "b": "0: 3  1: 4", "leaf": true, "cls": "1", "tip": "Feuille : classe 1\nn = 7\nrepartition : 0: 3, 1: 4", "w": 75, "path": false, "k": []}]]}];
+const COUL = {"0": "#2a6fbb", "1": "#e07b00"};
+const H = 46, ESPACE_Y = 82, MARGE = 26, ECART = 14, R = 9;
+
+const esc = s => String(s).replace(/[&<>"']/g,
+  c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+// ---- preparation : chaque noeud sait s'il est ouvert, et connait son parent ----
+function prepare(n, parent) {
+  n.open = false; n.parent = parent;
+  n.k.forEach(([lab, e]) => prepare(e, n));
+}
+function compte(n) { return n.k.reduce((s, [l, e]) => s + 1 + compte(e), 0); }   // descendants
+function tous(n, f) { f(n); n.k.forEach(([l, e]) => tous(e, f)); }
+
+// ---- disposition : seuls les noeuds VISIBLES comptent ----
+function disposer(racine) {
+  let maxW = 0, compteur = 0, maxProf = 0;
+  const noeuds = [];
+  (function mesure(n) { maxW = Math.max(maxW, n.w); if (n.open) n.k.forEach(([l, e]) => mesure(e)); })(racine);
+  const pas = maxW + ECART;
+  (function rec(n, prof) {
+    noeuds.push(n); n.prof = prof; maxProf = Math.max(maxProf, prof);
+    if (n.open && n.k.length) {
+      n.k.forEach(([l, e]) => rec(e, prof + 1));
+      n.x = (n.k[0][1].x + n.k[n.k.length - 1][1].x) / 2;      // centre au-dessus des enfants
+    } else {
+      n.x = MARGE + pas / 2 + compteur++ * pas;                  // prochaine case libre
+    }
+    n.y = MARGE + prof * ESPACE_Y + H / 2;
+  })(racine, 0);
+  return {noeuds, largeur: MARGE * 2 + Math.max(1, compteur) * pas, hauteur: MARGE * 2 + maxProf * ESPACE_Y + H + R};
+}
+
+// ---- dessin SVG ----
+function dessiner(arbre) {
+  const {noeuds, largeur, hauteur} = disposer(arbre.racine);
+  const liens = [], boites = [], etiquettes = [];
+  noeuds.forEach(n => {
+    if (n.open) n.k.forEach(([lab, e], i) => {
+      const actif = n.path && e.path;
+      const x0 = n.x, y0 = n.y + H / 2, x1 = e.x, y1 = e.y - H / 2, ym = (y0 + y1) / 2;
+      liens.push(`<path d="M${x0} ${y0} C${x0} ${ym} ${x1} ${ym} ${x1} ${y1}" fill="none" ` +
+                 `stroke="${actif ? '#111' : '#9a9a9a'}" stroke-width="${actif ? 3.2 : 1.6}"/>`);
+      etiquettes.push(`<text x="${(x0 + x1) / 2 + (i === 0 ? -12 : i === n.k.length - 1 ? 12 : 0)}" y="${ym + 4}" font-size="11" ` +
+                      `text-anchor="middle" fill="${actif ? '#111' : '#555'}" stroke="#fff" stroke-width="3" ` +
+                      `paint-order="stroke" font-weight="${actif ? 700 : 400}">${lab}</text>`);
+    });
+  });
+  noeuds.forEach(n => {
+    const couleur = n.leaf ? COUL[n.cls] : '#8a8a85';
+    const fond = n.leaf ? couleur : '#eeeeea';
+    const lx = n.x - n.w / 2, ly = n.y - H / 2;
+    let s = `<g class="noeud${n.k.length ? ' ouvrable' : ''}" data-id="${n.id}">` +
+            `<title>${esc(n.tip)}</title>` +
+            `<rect x="${lx}" y="${ly}" width="${n.w}" height="${H}" rx="7" fill="${fond}" ` +
+            `fill-opacity="${n.leaf ? 0.22 : 1}" stroke="${n.path ? '#111' : couleur}" stroke-width="${n.path ? 3.2 : 1.4}"/>` +
+            `<text x="${n.x}" y="${n.y - 6}" font-size="11.5" font-weight="600" text-anchor="middle" fill="#1c1c1c">${esc(n.a)}</text>` +
+            `<text x="${n.x}" y="${n.y + 8}" font-size="10" text-anchor="middle" fill="#444">${esc(n.b)}</text>`;
+    if (n.k.length) {                                   // bouton (+)/(-) : seulement si le noeud a des enfants
+      const bx = n.x, by = n.y + H / 2;
+      s += `<g class="bouton"><circle cx="${bx}" cy="${by}" r="${R}" fill="#fff" stroke="#2a6fbb" stroke-width="1.6"/>` +
+           `<text x="${bx}" y="${by + 4.5}" font-size="15" font-weight="700" text-anchor="middle" fill="#2a6fbb">${n.open ? '−' : '+'}</text></g>`;
+      if (!n.open)
+        s += `<text x="${bx + R + 5}" y="${by + 4}" font-size="10.5" fill="#777" stroke="#fff" stroke-width="3" paint-order="stroke">${compte(n)} noeuds</text>`;
+    }
+    boites.push(s + '</g>');
+  });
+  arbre.svg.innerHTML =
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${largeur}" height="${hauteur}" ` +
+    `font-family="Segoe UI, Arial, sans-serif">${liens.join('')}${etiquettes.join('')}${boites.join('')}</svg>`;
+  arbre.index = {}; noeuds.forEach(n => arbre.index[n.id] = n);
+}
+
+// ---- interactions ----
+function basculer(arbre, n, ouvert) {
+  const avant = n.x;                                    // position a l'ecran avant le changement
+  n.open = ouvert === undefined ? !n.open : ouvert;
+  dessiner(arbre);
+  arbre.zone.scrollLeft += n.x - avant;                 // le noeud clique ne "saute" pas
+}
+function toutDevelopper(arbre) { tous(arbre.racine, n => n.open = n.k.length > 0); dessiner(arbre); centrer(arbre); }
+function toutReduire(arbre)    { tous(arbre.racine, n => n.open = false);          dessiner(arbre); centrer(arbre); }
+function cheminPredit(arbre) {
+  tous(arbre.racine, n => n.open = n.path && n.k.length > 0);
+  dessiner(arbre); centrer(arbre);
+}
+function centrer(arbre) { arbre.zone.scrollLeft = arbre.racine.x - arbre.zone.clientWidth / 2; }
+
+const arbres = FOREST.map((racine, i) => {
+  prepare(racine, null);
+  const zone = document.getElementById('zone' + i), svg = zone.querySelector('.svg');
+  const a = {racine, zone, svg, index: {}};
+  zone.addEventListener('click', e => {
+    const g = e.target.closest('.ouvrable');
+    if (g) basculer(a, a.index[g.dataset.id]);
+  });
+  dessiner(a); centrer(a);
+  document.getElementById('dev' + i).onclick = () => toutDevelopper(a);
+  document.getElementById('red' + i).onclick = () => toutReduire(a);
+  const bp = document.getElementById('chem' + i); if (bp) bp.onclick = () => cheminPredit(a);
+  return a;
+});
+document.getElementById('devTous').onclick = () => arbres.forEach(toutDevelopper);
+document.getElementById('redTous').onclick = () => arbres.forEach(toutReduire);
+const bpt = document.getElementById('chemTous'); if (bpt) bpt.onclick = () => arbres.forEach(cheminPredit);
+</script>
+</body></html>

@@ -1,0 +1,7 @@
+Label,Patient,NiveauGlucose,CategorieIMC,AntecedentsFamiliaux
+0,T001,faible,normal,non
+0,T002,moyen,normal,non
+0,T003,moyen,surpoids,oui
+1,T004,moyen,eleve,oui
+1,T005,eleve,surpoids,oui
+1,T006,eleve,normal,oui

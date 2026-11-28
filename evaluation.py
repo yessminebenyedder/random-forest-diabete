@@ -14,7 +14,8 @@ import argparse
 import time
 from collections import Counter
 
-from donnees import DESCRIPTIONS, FICHIER_TEST, FICHIER_TRAIN, charger_csv
+from donnees import (CLASSES_CATEGORIEL, DESCRIPTIONS, FICHIER_CATEGORIEL_TEST,
+                     FICHIER_CATEGORIEL_TRAIN, FICHIER_TEST, FICHIER_TRAIN, charger_csv)
 from random_forest_treelib import RandomForest
 
 
@@ -42,20 +43,44 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--arbres", type=int, default=25)
     parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--profondeur", type=int, default=None)
+    parser.add_argument("--min-split", type=int, default=2)
+    parser.add_argument("--min-feuille", type=int, default=1)
+    parser.add_argument("--strategie", choices=("binary", "multiway"), default="binary")
+    parser.add_argument("--comparer", action="store_true", help="compare Binary et Multiway avec les mêmes données")
+    parser.add_argument("--jeu-categoriel", action="store_true", help="utilise les données catégorielles de démonstration")
     args = parser.parse_args()
 
-    X, y, _, noms = charger_csv(FICHIER_TRAIN)
-    X_t, y_t, _, _ = charger_csv(FICHIER_TEST)
+    fichier_train = FICHIER_CATEGORIEL_TRAIN if args.jeu_categoriel else FICHIER_TRAIN
+    fichier_test = FICHIER_CATEGORIEL_TEST if args.jeu_categoriel else FICHIER_TEST
+    X, y, _, noms = charger_csv(fichier_train)
+    X_t, y_t, _, _ = charger_csv(fichier_test)
     print(f"Entrainement : {len(X)} patientes, classes {dict(Counter(y))}")
     print(f"Test         : {len(X_t)} patientes, classes {dict(Counter(y_t))}")
 
-    debut = time.time()
-    foret = RandomForest(n_arbres=args.arbres, seed=args.seed)
-    foret.fit(X, y, noms_features=noms)
-    print(f"\nForet de {args.arbres} arbres entrainee en {time.time() - debut:.1f} s")
+    strategies = ("binary", "multiway") if args.comparer else (args.strategie,)
+    resultats = []
+    for strategie in strategies:
+        debut = time.time()
+        foret = RandomForest(n_arbres=args.arbres, seed=args.seed, strategie=strategie,
+                             max_depth=args.profondeur, min_samples_split=args.min_split,
+                             min_samples_leaf=args.min_feuille)
+        foret.fit(X, y, noms_features=noms)
+        print(f"\nForet {strategie} de {args.arbres} arbres entrainee en {time.time() - debut:.1f} s")
+        rapport(y, foret.predict(X), f"ENTRAINEMENT ({strategie})")
+        pred_test = foret.predict(X_t)
+        rapport(y_t, pred_test, f"TEST ({strategie})")
+        nodes = [n for a in foret.arbres for n in a.arbre.all_nodes_itr()]
+        depths = [max(n.data.get("profondeur", 0) for n in a.arbre.all_nodes_itr()) for a in foret.arbres]
+        resultats.append((strategie, pred_test, len(nodes) / len(foret.arbres), sum(depths) / len(depths)))
 
-    rapport(y, foret.predict(X), "ENTRAINEMENT")
-    rapport(y_t, foret.predict(X_t), "TEST (resultat qui compte)")
+    if args.comparer:
+        print("\n=== Comparaison sur le même jeu de test ===")
+        print("Strategie      Accuracy  Precision  Recall   F1      Noeuds/arbre  Profondeur")
+        for strategie, pred, nb_noeuds, profondeur in resultats:
+            tp=sum(v==1 and p==1 for v,p in zip(y_t,pred)); fp=sum(v==0 and p==1 for v,p in zip(y_t,pred)); fn=sum(v==1 and p==0 for v,p in zip(y_t,pred))
+            acc=sum(v==p for v,p in zip(y_t,pred))/len(y_t); precision=tp/(tp+fp) if tp+fp else 0; recall=tp/(tp+fn) if tp+fn else 0; f1=2*precision*recall/(precision+recall) if precision+recall else 0
+            print(f"{strategie:<14} {acc:.3f}     {precision:.3f}      {recall:.3f}   {f1:.3f}   {nb_noeuds:8.1f}     {profondeur:.1f}")
 
     compteur = Counter()
     for arbre in foret.arbres:
@@ -67,6 +92,8 @@ def main():
         print(f"  {nom:<14} {nb:4d} coupures   {DESCRIPTIONS.get(nom, '')}")
 
     try:
+        if args.jeu_categoriel:
+            raise ImportError
         from sklearn.ensemble import RandomForestClassifier
         sk = RandomForestClassifier(n_estimators=args.arbres, random_state=args.seed).fit(X, y)
         rapport(y_t, list(sk.predict(X_t)), "TEST - scikit-learn (reference)")

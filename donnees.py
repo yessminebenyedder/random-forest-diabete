@@ -21,11 +21,14 @@
 """
 
 import csv
+import math
 from pathlib import Path
 
 DOSSIER = Path(__file__).parent / "data"
 FICHIER_TRAIN = DOSSIER / "diabete_train.csv"
 FICHIER_TEST = DOSSIER / "diabete_test.csv"
+FICHIER_CATEGORIEL_TRAIN = DOSSIER / "categoriel_train.csv"
+FICHIER_CATEGORIEL_TEST = DOSSIER / "categoriel_test.csv"
 
 # Signification des variables (nom -> description)
 DESCRIPTIONS = {
@@ -37,8 +40,14 @@ DESCRIPTIONS = {
     "IMC":           "indice de masse corporelle (poids / taille^2)",
     "Heredite":      "score d'antecedents familiaux de diabete (plus grand = plus de risque)",
     "Age":           "age (annees)",
+    "NiveauGlucose": "niveau de glucose catégorisé",
+    "CategorieIMC": "catégorie d'indice de masse corporelle",
+    "AntecedentsFamiliaux": "antécédents familiaux de diabète",
 }
 CLASSES = {0: "0 : non diabetique", 1: "1 : diabetique"}
+CLASSES_CATEGORIEL = CLASSES
+# Dans la base Pima, zéro signifie « mesure non renseignée » pour ces champs.
+ZERO_COMME_MANQUANT = {"Glucose", "Pression", "EpaisseurPeau", "Insuline", "IMC"}
 
 
 def charger_csv(chemin):
@@ -59,5 +68,16 @@ def charger_csv(chemin):
             if ligne:
                 y.append(int(float(ligne[i_label])))
                 ids.append(ligne[i_id])
-                X.append([float(ligne[i]) for i in i_var])
+                valeurs = []
+                for i, nom in zip(i_var, noms):
+                    texte = ligne[i].strip()
+                    if texte == "" or texte.lower() in {"na", "nan", "null", "none", "?"}:
+                        valeurs.append(None)
+                    else:
+                        try:
+                            nombre = float(texte)
+                            valeurs.append(None if not math.isfinite(nombre) or (nom in ZERO_COMME_MANQUANT and nombre == 0) else nombre)
+                        except ValueError:
+                            valeurs.append(texte)
+                X.append(valeurs)
     return X, y, ids, noms
