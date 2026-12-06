@@ -59,20 +59,13 @@ def _nombre(v):
 
 
 def _texte_noeud(d, noms):
-    """Retourne (ligne 1, ligne 2) du texte d'un noeud."""
+    """Retourne (ligne 1, ligne 2) : seulement l'information necessaire dans le noeud."""
     if d["valeur"] is not None:
-        l1 = f"=> {d['valeur']}"
-        l2 = "  ".join(f"{c}: {nb}" for c, nb in sorted(d["classes"].items(), key=lambda t: str(t[0])))
-        return l1, l2
-    var, genre = noms[d["feature"]], d.get("type_split", "numeric")
-    if genre == "numeric":
-        l1 = f"{var} <= {d['seuil']:.4g} ?"
-    elif genre == "categorical_binary":
-        groupe = (d.get("condition") or {}).get("groupes", [[]])[0]
-        l1 = _court(f"{var} (Binary Split) dans {{{', '.join(map(str, groupe))}}} ?")
-    else:
-        l1 = f"{var} (Multiway Split) ?"
-    return l1, f"n={d['n']}  Gini={d['gini']:.2f}"
+        return str(d["valeur"]), f"n={d['n']}"
+    var = noms[d["feature"]]
+    if d.get("type_split", "numeric") == "numeric":
+        return f"{var} <= {d['seuil']:.4g} ?", ""
+    return f"{var} ?", ""
 
 
 def _choisir_enfant(noeud, valeur):
@@ -115,20 +108,30 @@ def _ids_chemin(arbre, x):
 
 
 def _serialiser(arbre, nid, noms, chemin):
+<<<<<<< Updated upstream
     """Noeud -> dict {id, a, b, leaf, cls, tip, w, path, k:[[etiquette, enfant], ...]}."""
     noeud_source = arbre.rechercher(nid)
     d = noeud_source.data
+=======
+    """Noeud -> dict {id, a, b, leaf, cls, info, w, path, k:[[etiquette, enfant], ...]}."""
+    d = arbre.get_node(nid).data
+>>>>>>> Stashed changes
     l1, l2 = _texte_noeud(d, noms)
     feuille = d["valeur"] is not None
-    repartition = ", ".join(f"{c}: {nb}" for c, nb in sorted(d["classes"].items(), key=lambda t: str(t[0])))
-    if feuille:
-        tip = f"Feuille : classe {d['valeur']}\nn = {d['n']}\nrepartition : {repartition}"
-    else:
-        tip = (f"{l1}\nn = {d['n']}\n"
-               f"Gini = {d['gini']:.4f}\nrepartition : {repartition}")
+    genre = d.get("type_split", "numeric")
+    info = {"n": int(d["n"]), "gini": float(d["gini"]),
+            "classes": [[str(c), int(nb)] for c, nb in sorted(d["classes"].items(), key=lambda t: str(t[0]))]}
+    if not feuille:
+        info["variable"] = str(noms[d["feature"]])
+        info["type"] = {"numeric": "Separation numerique", "categorical_binary": "Binary Split",
+                        "categorical_multiway": "Multiway Split"}.get(genre, genre)
+        if d.get("score") is not None:
+            info["score"] = float(d["score"])
+        if d.get("gain") is not None:
+            info["gain"] = float(d["gain"])
     noeud = {"id": str(nid), "a": l1, "b": l2, "leaf": feuille,
-             "cls": str(d["valeur"]) if feuille else "", "tip": tip,
-             "w": max(64, int(max(len(l1) * 6.6, len(l2) * 5.9)) + 16),   # largeur adaptee au texte
+             "cls": str(d["valeur"]) if feuille else "", "info": info,
+             "w": max(76, int(max(len(l1) * 7, len(l2) * 5.9)) + 24),      # largeur adaptee au texte
              "path": nid in chemin, "k": []}
     if not feuille:
         noeud["k"] = [[lab, _serialiser(arbre, cid, noms, chemin)] for lab, cid in _enfants(noeud_source)]
@@ -144,6 +147,7 @@ const FOREST = __DATA__;
 const COUL = __COULEURS__;
 const H = 46, ESPACE_Y = 82, MARGE = 26, ECART = 14, R = 9;
 
+const court = (t, m) => t.length > m ? t.slice(0, m - 1) + '\u2026' : t;
 const esc = s => String(s).replace(/[&<>"']/g,
   c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 
@@ -152,7 +156,6 @@ function prepare(n, parent) {
   n.open = false; n.parent = parent;
   n.k.forEach(([lab, e]) => prepare(e, n));
 }
-function compte(n) { return n.k.reduce((s, [l, e]) => s + 1 + compte(e), 0); }   // descendants
 function tous(n, f) { f(n); n.k.forEach(([l, e]) => tous(e, f)); }
 
 // ---- disposition : seuls les noeuds VISIBLES comptent ----
@@ -186,25 +189,24 @@ function dessiner(arbre) {
                  `stroke="${actif ? '#111' : '#9a9a9a'}" stroke-width="${actif ? 3.2 : 1.6}"/>`);
       etiquettes.push(`<text x="${(x0 + x1) / 2 + (i === 0 ? -12 : i === n.k.length - 1 ? 12 : 0)}" y="${ym + 4}" font-size="11" ` +
                       `text-anchor="middle" fill="${actif ? '#111' : '#555'}" stroke="#fff" stroke-width="3" ` +
-                      `paint-order="stroke" font-weight="${actif ? 700 : 400}">${lab}</text>`);
+                      `paint-order="stroke" font-weight="${actif ? 700 : 400}"><title>${esc(lab)}</title>${esc(court(lab, 18))}</text>`);
     });
   });
   noeuds.forEach(n => {
     const couleur = n.leaf ? COUL[n.cls] : '#8a8a85';
     const fond = n.leaf ? couleur : '#eeeeea';
     const lx = n.x - n.w / 2, ly = n.y - H / 2;
-    let s = `<g class="noeud${n.k.length ? ' ouvrable' : ''}" data-id="${n.id}">` +
-            `<title>${esc(n.tip)}</title>` +
+    const choisi = selection === n;
+    let s = `<g class="noeud" data-id="${n.id}" tabindex="0" role="button">` +
             `<rect x="${lx}" y="${ly}" width="${n.w}" height="${H}" rx="7" fill="${fond}" ` +
-            `fill-opacity="${n.leaf ? 0.22 : 1}" stroke="${n.path ? '#111' : couleur}" stroke-width="${n.path ? 3.2 : 1.4}"/>` +
-            `<text x="${n.x}" y="${n.y - 6}" font-size="11.5" font-weight="600" text-anchor="middle" fill="#1c1c1c">${esc(n.a)}</text>` +
-            `<text x="${n.x}" y="${n.y + 8}" font-size="10" text-anchor="middle" fill="#444">${esc(n.b)}</text>`;
+            `fill-opacity="${n.leaf ? 0.22 : 1}" stroke="${choisi ? '#2a6fbb' : n.path ? '#111' : couleur}" ` +
+            `stroke-width="${choisi ? 4 : n.path ? 3.2 : 1.4}"/>` +
+            `<text x="${n.x}" y="${n.y + (n.b ? -4 : 4)}" font-size="12.5" font-weight="600" text-anchor="middle" fill="#1c1c1c">${esc(n.a)}</text>` +
+            `<text x="${n.x}" y="${n.y + 12}" font-size="10" text-anchor="middle" fill="#555">${esc(n.b)}</text>`;
     if (n.k.length) {                                   // bouton (+)/(-) : seulement si le noeud a des enfants
       const bx = n.x, by = n.y + H / 2;
       s += `<g class="bouton"><circle cx="${bx}" cy="${by}" r="${R}" fill="#fff" stroke="#2a6fbb" stroke-width="1.6"/>` +
            `<text x="${bx}" y="${by + 4.5}" font-size="15" font-weight="700" text-anchor="middle" fill="#2a6fbb">${n.open ? '−' : '+'}</text></g>`;
-      if (!n.open)
-        s += `<text x="${bx + R + 5}" y="${by + 4}" font-size="10.5" fill="#777" stroke="#fff" stroke-width="3" paint-order="stroke">${compte(n)} noeuds</text>`;
     }
     boites.push(s + '</g>');
   });
@@ -229,13 +231,76 @@ function cheminPredit(arbre) {
 }
 function centrer(arbre) { arbre.zone.scrollLeft = arbre.racine.x - arbre.zone.clientWidth / 2; }
 
+// ---- panneau de details : s'ouvre au clic sur un noeud ----
+let selection = null, arbreSelection = null;
+const panneau = document.getElementById('panneau');
+const contenu = document.getElementById('contenu');
+const ligne = (a, b) => `<div class="info"><span>${esc(a)}</span><b>${esc(b)}</b></div>`;
+
+function montrer(arbre, n) {
+  const ancien = arbreSelection;
+  selection = n; arbreSelection = arbre;
+  const d = n.info;
+  let s = `<p class="petit">Arbre ${arbre.numero}</p><h2>${esc(n.leaf ? 'Prediction : ' + n.cls : n.a)}</h2>` +
+          `<p class="petit">${esc(n.leaf ? 'Feuille' : d.type)}</p>`;
+  if (!n.leaf) s += ligne('Variable', d.variable);
+  s += ligne('Nombre de lignes', d.n) + ligne('Gini du noeud', d.gini.toFixed(4));
+  if (d.score !== undefined) s += ligne('Gini apres separation', d.score.toFixed(4));
+  if (d.gain !== undefined) s += ligne('Gain', d.gain.toFixed(4));
+  s += '<h3>Classes</h3>';
+  d.classes.forEach(([c, nb]) => {
+    const part = 100 * nb / d.n;
+    s += ligne(c, `${nb} (${part.toFixed(1)} %)`) +
+         `<div class="jauge"><i style="width:${part}%;background:${COUL[c] || '#8a8a85'}"></i></div>`;
+  });
+  if (!n.leaf) {
+    s += '<h3>Branches</h3>';
+    n.k.forEach(([lab, e]) => s += `<div class="branche"><b>${esc(lab)}</b><br>${e.info.n} ligne(s)</div>`);
+  }
+  const chemin = [];
+  for (let c = n; c.parent; c = c.parent)
+    chemin.unshift(`${c.parent.a} &rarr; ${c.parent.k.find(([l, e]) => e === c)[0]}`);
+  if (chemin.length)
+    s += '<h3>Chemin depuis la racine</h3><ol>' +
+         chemin.map(t => `<li>${esc(t.replace(' &rarr; ', ' \u2192 '))}</li>`).join('') + '</ol>';
+  contenu.innerHTML = s;
+  contenu.classList.remove('anime'); void contenu.offsetWidth; contenu.classList.add('anime');
+  panneau.classList.add('ouvert'); panneau.inert = false; panneau.scrollTop = 0;
+  document.body.classList.add('avec-panneau');
+  if (ancien && ancien !== arbre) dessiner(ancien);
+  dessiner(arbre);
+  const marge = n.w / 2 + 12, z = arbre.zone;           // garder le noeud choisi visible
+  if (n.x - marge < z.scrollLeft) z.scrollLeft = n.x - marge;
+  else if (n.x + marge > z.scrollLeft + z.clientWidth) z.scrollLeft = n.x + marge - z.clientWidth;
+  if (window.innerWidth <= 800) {                       // petit ecran : panneau en bas, noeud au-dessus
+    const r = arbre.svg.querySelector(`[data-id="${n.id}"]`).getBoundingClientRect();
+    window.scrollBy(0, r.top - window.innerHeight * 0.2);
+  }
+}
+function fermer() {
+  const ancien = arbreSelection;
+  selection = arbreSelection = null;
+  panneau.classList.remove('ouvert'); panneau.inert = true;
+  document.body.classList.remove('avec-panneau');
+  if (ancien) dessiner(ancien);
+}
+document.getElementById('fermer').onclick = fermer;
+document.addEventListener('keydown', e => { if (e.key === 'Escape') fermer(); });
+
 const arbres = FOREST.map((racine, i) => {
   prepare(racine, null);
   const zone = document.getElementById('zone' + i), svg = zone.querySelector('.svg');
-  const a = {racine, zone, svg, index: {}};
-  zone.addEventListener('click', e => {
-    const g = e.target.closest('.ouvrable');
-    if (g) basculer(a, a.index[g.dataset.id]);
+  const a = {racine, zone, svg, index: {}, numero: i + 1};
+  const clic = e => {
+    const g = e.target.closest('.noeud');
+    if (!g) return;
+    const n = a.index[g.dataset.id];
+    if (e.target.closest('.bouton')) basculer(a, n);    // (+)/(-) : ouvrir ou fermer
+    else montrer(a, n);                                  // reste du noeud : details
+  };
+  zone.addEventListener('click', clic);
+  zone.addEventListener('keydown', e => {
+    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); clic(e); }
   });
   dessiner(a); centrer(a);
   document.getElementById('dev' + i).onclick = () => toutDevelopper(a);
@@ -268,9 +333,27 @@ CSS = """
   .entete { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:8px; margin:0 0 10px; }
   .actions { display:flex; gap:6px; }
   .defile { overflow-x:auto; }
-  .noeud rect { transition:fill-opacity .1s; }
-  .ouvrable { cursor:pointer; }
-  .ouvrable:hover rect { stroke-width:2.4; }
+  .noeud { cursor:pointer; }
+  .noeud:hover rect { stroke-width:2.6; }
+  body.avec-panneau { padding-right:356px; }
+  #panneau { position:fixed; z-index:10; top:0; right:0; bottom:0; width:340px; box-sizing:border-box; overflow:auto;
+             background:#fff; border-left:1px solid #c9c7be; box-shadow:-6px 0 20px #0002; padding:18px;
+             transform:translateX(110%); transition:transform .35s ease; overflow-wrap:anywhere; }
+  #panneau.ouvert { transform:none; }
+  #panneau h3 { font-size:14px; margin:18px 0 6px; }
+  #panneau ol { padding-left:20px; font-size:14px; }
+  #fermer { float:right; }
+  #contenu.anime { animation:arrive .35s ease; }
+  @keyframes arrive { from { opacity:0; transform:translateX(20px); } to { opacity:1; transform:none; } }
+  .info { display:flex; justify-content:space-between; gap:12px; padding:5px 0; border-bottom:1px solid #eee; font-size:14px; }
+  .jauge { height:7px; background:#eee; border-radius:4px; overflow:hidden; margin:4px 0 8px; }
+  .jauge i { display:block; height:100%; }
+  .branche { border:1px solid #dcdad2; border-radius:8px; padding:7px 10px; margin-bottom:6px; font-size:14px; }
+  @media (max-width:800px) {
+    body.avec-panneau { padding-right:16px; padding-bottom:55vh; }
+    #panneau { top:auto; left:0; width:auto; height:50vh; border-left:0; border-top:1px solid #c9c7be; transform:translateY(110%); }
+  }
+  @media (prefers-reduced-motion:reduce) { #panneau { transition:none; } #contenu.anime { animation:none; } }
   .deux { display:grid; grid-template-columns:minmax(220px,1fr) 2fr; gap:28px; }
   @media (max-width:700px) { .deux { grid-template-columns:1fr; } }
   .petit { color:#555; font-size:13px; margin:0 0 6px; }
@@ -369,12 +452,13 @@ def generer_html(foret, noms, prediction=None, fichier="foret_resultat.html",
 <style>{CSS}</style></head><body><main>
 <h1>{e(titre)}</h1>
 <p class="sous">{len(foret.arbres)} arbre(s) &middot; chaque noeud gris pose une question (&laquo; oui &raquo; = branche de gauche)
- &middot; chaque noeud color&eacute; est une feuille (classe pr&eacute;dite) &middot; cliquez sur (+) ou (&minus;) pour d&eacute;velopper ou r&eacute;duire une branche.</p>
+ &middot; chaque noeud color&eacute; est une feuille (classe pr&eacute;dite) &middot; cliquez sur un noeud pour voir ses d&eacute;tails, sur (+) ou (&minus;) pour d&eacute;velopper ou r&eacute;duire une branche.</p>
 <div class="legende">{legende}<span>Trait &eacute;pais noir = chemin de la donn&eacute;e pr&eacute;dite</span></div>
 {bloc_prediction}
 <div class="outils"><button id="devTous">Tout d&eacute;velopper</button><button id="redTous">Tout r&eacute;duire</button>{bouton_chemin_tous}</div>
 {cartes}
 </main>
+<aside id="panneau" inert><button id="fermer" aria-label="Fermer">&times;</button><div id="contenu"></div></aside>
 <script>{code_js}</script>
 </body></html>"""
 

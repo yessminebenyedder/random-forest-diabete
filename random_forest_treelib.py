@@ -64,9 +64,9 @@ def gini(y):
                  avec c = nombre de classes distinctes.
     """
     n = len(y)
-    if n == 0:                      # noeud vide : impurete nulle par convention
+    if n == 0:                      
         return 0.0
-    # Counter(y) compte les occurrences : {"Oui": 3, "Non": 1}
+    
     return 1.0 - sum((c / n) ** 2 for c in Counter(y).values())
 
 

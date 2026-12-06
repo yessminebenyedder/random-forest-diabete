@@ -14,10 +14,12 @@ from donnees import (
     charger_csv,
 )
 from random_forest_treelib import RandomForest
+from test_data_mixte import NOMS as NOMS_MIXTES, NOMS_CLASSES as CLASSES_MIXTES, creer_donnees
 from visualisation import generer_html
 
 FICHIER_HTML = DOSSIER.parent / "foret_resultat.html"
 FICHIER_HTML_CATEGORIEL = DOSSIER.parent / "foret_resultat_categoriel.html"
+FICHIER_HTML_MIXTE = DOSSIER.parent / "foret_resultat_mixte.html"
 
 
 def demander_entier(question, minimum):
@@ -96,24 +98,37 @@ def predire_et_visualiser(foret, noms, observation, noms_classes, fichier_html):
 
 def main():
     print("=== Foret aleatoire interactive ===")
-    print("Jeu de donnees : 1 = diabete, 2 = demonstration categorielle")
-    demo_categorielle = input("Votre choix [1] : ").strip() == "2"
+    print("Jeu de donnees :")
+    print("  1 = diabete (variables numeriques)")
+    print("  2 = diabete (variables categorisees)")
+    print("  3 = donnees mixtes de demonstration")
+    choix_jeu = input("Votre choix [1] : ").strip()
 
-    if demo_categorielle:
+    if choix_jeu == "3":
+        X, y = creer_donnees()
+        noms = NOMS_MIXTES
+        noms_classes = CLASSES_MIXTES
+        fichier_html = FICHIER_HTML_MIXTE
+        print(f"Donnees mixtes : {len(X)} exemples synthetiques.")
+        print("Cible : Oui = diabetique ; Non = non diabetique (exemples synthetiques).")
+    elif choix_jeu == "2":
         fichier_train = FICHIER_CATEGORIEL_TRAIN
         fichier_test = FICHIER_CATEGORIEL_TEST
         noms_classes = CLASSES_CATEGORIEL
         fichier_html = FICHIER_HTML_CATEGORIEL
+        X, y, _, noms = charger_csv(fichier_train)
+        X_test, _, _, _ = charger_csv(fichier_test)
+        print(f"Donnees : {len(X)} exemples d'entrainement, {len(X_test)} exemples de test.")
+        print("Classe 0 = non diabetique ; classe 1 = diabetique.")
     else:
         fichier_train = FICHIER_TRAIN
         fichier_test = FICHIER_TEST
         noms_classes = CLASSES
         fichier_html = FICHIER_HTML
-
-    X, y, _, noms = charger_csv(fichier_train)
-    X_test, _, _, _ = charger_csv(fichier_test)
-    print(f"Donnees : {len(X)} exemples d'entrainement, {len(X_test)} exemples de test.")
-    print("Classe 0 = non diabetique ; classe 1 = diabetique.")
+        X, y, _, noms = charger_csv(fichier_train)
+        X_test, _, _, _ = charger_csv(fichier_test)
+        print(f"Donnees : {len(X)} exemples d'entrainement, {len(X_test)} exemples de test.")
+        print("Classe 0 = non diabetique ; classe 1 = diabetique.")
     print("Variables disponibles : " + ", ".join(noms))
 
     n_arbres = demander_entier("Nombre d'arbres : ", 1)
