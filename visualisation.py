@@ -32,22 +32,18 @@ PALETTE = ["#2a6fbb", "#e07b00", "#2e9d5b", "#8e44ad", "#c0392b", "#7f8c8d"]
 
 
 # -----------------------------------------------------------------------------
-# Conversion d'un arbre treelib en dictionnaire (pour le JavaScript)
+# Conversion de notre arbre en dictionnaire (pour le JavaScript)
 # -----------------------------------------------------------------------------
 
-def _enfants(d):
-    """[(etiquette, id_enfant), ...] d'un noeud : accepte 'gauche'/'droite' ou un dict 'enfants'."""
-    if d.get("enfants"):
-        res = []
-        for k, v in d["enfants"].items():
-            k = str(k)
-            if k.startswith(("oui (", "non (")):         # "oui (<= seuil)" -> "oui"
-                k = k.split(" (")[0]
-            res.append((k, v))
-        return res
-    if d.get("gauche") is not None:
-        return [("oui", d["gauche"]), ("non", d["droite"])]
-    return []
+def _enfants(noeud):
+    """Retourne les branches nommées et identifiants des enfants d'un Noeud."""
+    resultat = []
+    for etiquette, enfant in noeud.enfants.items():
+        etiquette = str(etiquette)
+        if etiquette.startswith(("oui (", "non (")):
+            etiquette = etiquette.split(" (")[0]
+        resultat.append((etiquette, enfant.identifiant))
+    return resultat
 
 
 def _court(texte, n=30):
@@ -79,45 +75,49 @@ def _texte_noeud(d, noms):
     return l1, f"n={d['n']}  Gini={d['gini']:.2f}"
 
 
-def _choisir_enfant(d, valeur):
+def _choisir_enfant(noeud, valeur):
     """Id de l'enfant que suit `valeur` a ce noeud (la saisie peut etre du texte)."""
-    enfants = _enfants(d)
+    d = noeud.data
+    enfants = list(noeud.enfants.values())
     genre = d.get("type_split", "numeric")
     if genre == "numeric":
         oui = float(str(valeur).replace(",", ".")) <= d["seuil"]
-        return enfants[0][1] if oui else enfants[1][1]
+        return enfants[0] if oui else enfants[1]
     texte = str(valeur).strip()
     if genre == "categorical_binary":
         for i, groupe in enumerate((d.get("condition") or {}).get("groupes", [])):
             if texte in [str(c) for c in groupe]:
-                return enfants[i][1]
+                return enfants[i]
         return None
-    for etiquette, cid in enfants:                       # multiway : une branche par modalite
-        if texte.lower() == etiquette.lower() or texte.lower() in etiquette.lower():
-            return cid
+    for etiquette, enfant in noeud.enfants.items():       # multiway : une branche par modalite
+        if texte.lower() == str(etiquette).lower() or texte.lower() in str(etiquette).lower():
+            return enfant
     return None
 
 
 def _ids_chemin(arbre, x):
     """Identifiants des noeuds traverses par la donnee x ; s'arrete sans erreur si une valeur est inexploitable."""
-    ids = [arbre.root]
-    noeud = arbre.get_node(arbre.root)
+    if arbre.racine is None:
+        return []
+    ids = [arbre.racine.identifiant]
+    noeud = arbre.racine
     while noeud.data["valeur"] is None:
         d = noeud.data
         try:
-            suivant = _choisir_enfant(d, x[d["feature"]])
+            suivant = _choisir_enfant(noeud, x[d["feature"]])
         except (ValueError, TypeError, KeyError, IndexError):
             suivant = None
         if suivant is None:
             break
-        ids.append(suivant)
-        noeud = arbre.get_node(suivant)
+        ids.append(suivant.identifiant)
+        noeud = suivant
     return ids
 
 
 def _serialiser(arbre, nid, noms, chemin):
     """Noeud -> dict {id, a, b, leaf, cls, tip, w, path, k:[[etiquette, enfant], ...]}."""
-    d = arbre.get_node(nid).data
+    noeud_source = arbre.rechercher(nid)
+    d = noeud_source.data
     l1, l2 = _texte_noeud(d, noms)
     feuille = d["valeur"] is not None
     repartition = ", ".join(f"{c}: {nb}" for c, nb in sorted(d["classes"].items(), key=lambda t: str(t[0])))
@@ -131,7 +131,7 @@ def _serialiser(arbre, nid, noms, chemin):
              "w": max(64, int(max(len(l1) * 6.6, len(l2) * 5.9)) + 16),   # largeur adaptee au texte
              "path": nid in chemin, "k": []}
     if not feuille:
-        noeud["k"] = [[lab, _serialiser(arbre, cid, noms, chemin)] for lab, cid in _enfants(d)]
+        noeud["k"] = [[lab, _serialiser(arbre, cid, noms, chemin)] for lab, cid in _enfants(noeud_source)]
     return noeud
 
 
@@ -296,7 +296,7 @@ def generer_html(foret, noms, prediction=None, fichier="foret_resultat.html",
     Retourne le chemin du fichier ecrit.
     """
     noms_classes = noms_classes or {}
-    classes = sorted({n.data["valeur"] for a in foret.arbres for n in a.arbre.all_nodes_itr()
+    classes = sorted({n.data["valeur"] for a in foret.arbres for n in a.arbre.parcours_largeur()
                       if n.data["valeur"] is not None}, key=str)
     couleurs = {c: PALETTE[i % len(PALETTE)] for i, c in enumerate(classes)}
     e = html.escape
@@ -313,7 +313,7 @@ def generer_html(foret, noms, prediction=None, fichier="foret_resultat.html",
         utilisees = []                                  # variables testees le long des chemins
         for a, ids in zip(foret.arbres, chemins):
             for nid in ids:
-                d = a.arbre.get_node(nid).data
+                d = a.arbre.rechercher(nid).data
                 if d["valeur"] is None and d["feature"] not in utilisees:
                     utilisees.append(d["feature"])
         valeurs = "".join(f"<tr><td>{e(noms[j])}</td><td>{e(_nombre(x[j]))}</td></tr>" for j in utilisees)
@@ -344,7 +344,7 @@ def generer_html(foret, noms, prediction=None, fichier="foret_resultat.html",
 </section>"""
 
     a_prediction = prediction is not None
-    donnees = [_serialiser(a.arbre, a.arbre.root, noms, set(ch)) for a, ch in zip(foret.arbres, chemins)]
+    donnees = [_serialiser(a.arbre, a.arbre.racine.identifiant, noms, set(ch)) for a, ch in zip(foret.arbres, chemins)]
     cartes = ""
     for i, a in enumerate(foret.arbres):
         sous_titre = ""

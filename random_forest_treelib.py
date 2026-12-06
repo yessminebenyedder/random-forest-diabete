@@ -1,6 +1,6 @@
 """
 ===============================================================================
- Random Forest "from scratch" avec treelib
+ Random Forest "from scratch" et structures avancees maison
 ===============================================================================
 
  Objectif
@@ -8,7 +8,7 @@
  Implementer l'algorithme Random Forest (Breiman, 2001) sans utiliser
  RandomForestClassifier de scikit-learn. Tout l'apprentissage est ecrit a la
  main ; seule la STRUCTURE d'arbre (noeuds relies entre eux + affichage)
- vient de la bibliotheque treelib.
+ est representee par le package local structures_avancees.
 
  Etapes de l'algorithme et fonctions correspondantes
  ---------------------------------------------------
@@ -30,7 +30,7 @@
    h = profondeur d'un arbre           (h ~ log2(n) si l'arbre est equilibre,
                                         h ~ n dans le pire cas)
 
- Installation : pip install -r requirements.txt   (numpy, treelib)
+ Installation : pip install -r requirements.txt   (numpy)
  Execution    : python random_forest_treelib.py
  Optionnel    : scikit-learn (comparaison) et matplotlib (graphique) ;
                 le programme fonctionne sans eux.
@@ -42,7 +42,7 @@ import math
 from itertools import combinations
 
 import numpy as np                 # generateur aleatoire (bootstrap, tirage des variables)
-from treelib import Tree           # structure d'arbre : noeuds + liens parent/enfants
+from structures_avancees import ArbreBinaire, Noeud
 
 
 # =============================================================================
@@ -176,14 +176,14 @@ def gini_pondere(y_gauche, y_droite):
 
 
 # =============================================================================
-# 2. ARBRE DE DECISION stocke dans un treelib.Tree
+# 2. ARBRE DE DECISION stocke dans notre arbre de noeuds
 # =============================================================================
 
 class ArbreDecision:
     """
     Arbre de decision CART construit recursivement.
 
-    Il est stocke dans un objet treelib.Tree. Chaque noeud treelib contient :
+    Il est stocke dans un objet structures_avancees.ArbreBinaire. Chaque Noeud contient :
       - identifier : un entier unique (1, 2, 3, ... dans l'ordre de creation)
       - tag        : le texte affiche, ex. "Age <= 25 ?" ou "=> Oui {'Oui': 3}"
       - data       : un dictionnaire Python
@@ -203,14 +203,21 @@ class ArbreDecision:
         self.strategie = strategie
         self.max_depth, self.min_samples_split, self.min_samples_leaf = max_depth, min_samples_split, min_samples_leaf
         self.features = features
-        self.arbre, self._compteur = Tree(), 0
+        self.arbre, self._compteur = ArbreBinaire(), 0
 
     def fit(self, X, y):
         X, y = [list(row) for row in X], list(y)
         if not X or len(X) != len(y):
             raise ValueError("X et y doivent contenir le même nombre de lignes non nul.")
-        self.noms_features = self.noms_features or [f"X{j}" for j in range(len(X[0]))]
+        largeur = len(X[0])
+        if largeur == 0 or any(len(row) != largeur for row in X):
+            raise ValueError("X doit contenir des lignes non vides de largeur constante.")
+        self.noms_features = self.noms_features or [f"X{j}" for j in range(largeur)]
+        if len(self.noms_features) != largeur:
+            raise ValueError("Le nombre de noms de variables doit correspondre aux colonnes de X.")
         self.feature_types = self.feature_types or [_type_colonne(X, j) for j in range(len(X[0]))]
+        if len(self.feature_types) != largeur:
+            raise ValueError("Le nombre de types de variables doit correspondre aux colonnes de X.")
         if self.features is not None:
             indices = [self.noms_features.index(v) if isinstance(v, str) else int(v) for v in self.features]
             if not indices:
@@ -218,12 +225,16 @@ class ArbreDecision:
             self.allowed_features = set(indices)
         else:
             self.allowed_features = set(range(len(X[0])))
+        if any(j < 0 or j >= largeur for j in self.allowed_features):
+            raise ValueError("Un indice de variable selectionne est hors limites.")
+        if not self.allowed_features:
+            raise ValueError("Selectionnez au moins une variable.")
         X, self.medians = _encoder_manquants(X, self.feature_types)
-        self.arbre, self._compteur = Tree(), 0
-        self._construire(X, y, 0, None, "", gini(y))
+        self.arbre, self._compteur = ArbreBinaire(), 0
+        self._construire(X, y, 0, None, None)
         return self
 
-    def _construire(self, X, y, profondeur, parent, cote, parent_impurity):
+    def _construire(self, X, y, profondeur, parent, etiquette, cote=None):
         nid = self._compteur = self._compteur + 1
         counts = dict(Counter(y)); majoritaire = Counter(y).most_common(1)[0][0]
         gini_parent = gini(y)
@@ -248,11 +259,12 @@ class ArbreDecision:
                 raison = "classe pure" if pure else "aucune separation utile trouvee"
                 print(f"{marge}  -> Feuille : classe predite = {majoritaire} ({raison})")
             data["valeur"] = majoritaire
-            tag = f"{cote}=> {majoritaire} {counts}"
-            self.arbre.create_node(tag=tag, identifier=nid, parent=parent, data=data)
-            return nid
+            tag = f"=> {majoritaire} {counts}"
+            noeud = Noeud(nid, valeur=majoritaire, data=data, tag=tag)
+            self.arbre.ajouter_noeud(noeud, parent=parent, etiquette=etiquette, cote=cote)
+            return noeud
         data.update({"feature": split["feature"], "type_split": split["type_split"],
-                     "condition": split["condition"], "gain": split["gain"], "score": split["score"], "enfants": {}})
+                     "condition": split["condition"], "gain": split["gain"], "score": split["score"]})
         if "seuil" in split["condition"]: data["seuil"] = split["condition"]["seuil"]
         if self.verbose:
             nom = self.noms_features[split["feature"]]
@@ -267,8 +279,9 @@ class ArbreDecision:
                 print(f"{marge}     Multiway Split : une branche pour chaque categorie ({', '.join(cats)})")
             print(f"{marge}     Gini avant = {gini_parent:.4f} ; Gini apres = {split['score']:.4f} ; "
                   f"gain = {split['gain']:.4f}")
-        tag = f"{cote}{self.noms_features[split['feature']]} ({split['type_split']})"
-        self.arbre.create_node(tag=tag, identifier=nid, parent=parent, data=data)
+        tag = f"{self.noms_features[split['feature']]} ({split['type_split']})"
+        noeud = Noeud(nid, condition=split["condition"], data=data, tag=tag)
+        self.arbre.ajouter_noeud(noeud, parent=parent, etiquette=etiquette, cote=cote)
         for group_no, idxs in enumerate(split["groupes_indices"]):
             if split["type_split"] == "categorical_multiway":
                 label = str(split["condition"]["categories"][group_no])
@@ -278,44 +291,46 @@ class ArbreDecision:
                 label = "oui (<= seuil)" if group_no == 0 else "non (> seuil)"
             if self.verbose:
                 print(f"{marge}     Branche {label} : {len(idxs)} exemples")
-            child = self._construire([X[i] for i in idxs], [y[i] for i in idxs], profondeur+1, nid, f"[{label}] ", split["score"])
-            data["enfants"][label] = child
-        if len(data["enfants"]) == 2:
-            data["gauche"], data["droite"] = list(data["enfants"].values())
-        return nid
+            cote_enfant = None if split["type_split"] == "categorical_multiway" else ("gauche" if group_no == 0 else "droite")
+            self._construire([X[i] for i in idxs], [y[i] for i in idxs], profondeur+1, noeud, label, cote_enfant)
+        return noeud
 
-    def _suivant(self, d, x):
+    def _suivant(self, noeud, x):
+        d = noeud.data
         j, valeur = d["feature"], x[d["feature"]]
         if _manquante(valeur): valeur = self.medians.get(j, "(manquant)")
         if d["type_split"] == "numeric":
-            return d["gauche"] if float(valeur) <= d["seuil"] else d["droite"]
+            return noeud.gauche if float(valeur) <= d["seuil"] else noeud.droite
         valeur = str(valeur)
         if d["type_split"] == "categorical_binary":
-            return d["gauche"] if valeur in d["condition"]["groupes"][0] else d["droite"]
-        if valeur in d["enfants"]:
-            return d["enfants"][valeur]
-        return next((child for child in d["enfants"].values()
-                     if self.arbre.get_node(child).data["majoritaire"] == d["majoritaire"]),
-                    next(iter(d["enfants"].values())))
+            return noeud.gauche if valeur in d["condition"]["groupes"][0] else noeud.droite
+        if valeur in noeud.enfants:
+            return noeud.enfants[valeur]
+        return next((child for child in noeud.enfants.values()
+                     if child.data["majoritaire"] == d["majoritaire"]),
+                    next(iter(noeud.enfants.values())))
 
     def predict(self, X):
+        largeur = len(self.noms_features or [])
+        if any(len(row) != largeur for row in X):
+            raise ValueError(f"Chaque observation doit contenir {largeur} variables.")
         return [self._predire_un(x) for x in X]
 
     def _predire_un(self, x):
-        node = self.arbre.get_node(self.arbre.root)
-        while node.data["valeur"] is None: node = self.arbre.get_node(self._suivant(node.data, x))
+        node = self.arbre.racine
+        while not node.est_feuille: node = self._suivant(node, x)
         return node.data["valeur"]
 
     def chemin(self, x):
-        etapes=[]; node=self.arbre.get_node(self.arbre.root)
-        while node.data["valeur"] is None:
-            d=node.data; nxt=self._suivant(d,x)
-            etapes.append(f"{self.noms_features[d['feature']]} ({d['type_split']}) -> {self.arbre.get_node(nxt).tag}")
-            node=self.arbre.get_node(nxt)
+        etapes=[]; node=self.arbre.racine
+        while not node.est_feuille:
+            d=node.data; nxt=self._suivant(node,x)
+            etapes.append(f"{self.noms_features[d['feature']]} ({d['type_split']}) -> {nxt.tag}")
+            node=nxt
         return node.data["valeur"], etapes
 
     def afficher(self):
-        self.arbre.show(sorting=False)
+        self.arbre.afficher()
 
 
 # =============================================================================
@@ -352,6 +367,15 @@ class RandomForest:
         """
         X = [list(x) for x in X]
         y = list(y)
+        if not X or len(X) != len(y):
+            raise ValueError("X et y doivent contenir le meme nombre de lignes non nul.")
+        largeur = len(X[0])
+        if largeur == 0 or any(len(row) != largeur for row in X):
+            raise ValueError("X doit contenir des lignes non vides de largeur constante.")
+        if not isinstance(self.n_arbres, int) or self.n_arbres < 1:
+            raise ValueError("n_arbres doit etre un entier superieur ou egal a 1.")
+        if noms_features is not None and len(noms_features) != largeur:
+            raise ValueError("Le nombre de noms de variables doit correspondre aux colonnes de X.")
         # UN SEUL generateur pour toute la foret, partage par tous les arbres
         rng = np.random.default_rng(self.seed)
         n, p = len(X), len(X[0])
@@ -395,6 +419,8 @@ class RandomForest:
         "transpose" pour obtenir, pour chaque exemple, les B votes.
         Complexite : temps O(B * m * h) pour m exemples, espace O(B * m).
         """
+        if not self.arbres:
+            raise ValueError("La foret doit etre entrainee avant predict().")
         preds = [a.predict(X) for a in self.arbres]       # B listes de m predictions
         return [Counter(col).most_common(1)[0][0] for col in zip(*preds)]
 

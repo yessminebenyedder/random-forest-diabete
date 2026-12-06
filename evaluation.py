@@ -70,8 +70,8 @@ def main():
         rapport(y, foret.predict(X), f"ENTRAINEMENT ({strategie})")
         pred_test = foret.predict(X_t)
         rapport(y_t, pred_test, f"TEST ({strategie})")
-        nodes = [n for a in foret.arbres for n in a.arbre.all_nodes_itr()]
-        depths = [max(n.data.get("profondeur", 0) for n in a.arbre.all_nodes_itr()) for a in foret.arbres]
+        nodes = [n for a in foret.arbres for n in a.arbre.parcours_largeur()]
+        depths = [max(n.data.get("profondeur", 0) for n in a.arbre.parcours_largeur()) for a in foret.arbres]
         resultats.append((strategie, pred_test, len(nodes) / len(foret.arbres), sum(depths) / len(depths)))
 
     if args.comparer:
@@ -84,7 +84,7 @@ def main():
 
     compteur = Counter()
     for arbre in foret.arbres:
-        for noeud in arbre.arbre.all_nodes_itr():
+        for noeud in arbre.arbre.parcours_largeur():
             if noeud.data["valeur"] is None:
                 compteur[noms[noeud.data["feature"]]] += 1
     print("\n=== Variables les plus utilisees comme coupure ===")

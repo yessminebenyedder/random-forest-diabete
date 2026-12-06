@@ -1,3 +1,2 @@
 numpy
-treelib
 scikit-learn    # optionnel : comparaison avec RandomForestClassifier
